@@ -1,0 +1,680 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "2f50814c-8f23-4a48-acc5-773277fde81c",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "url": "https://jobs.dou.ua/vacancies/feeds/",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {}
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "76eabd8c-185b-4163-aa7b-a00b6f736215",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.xml",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ],
+      "id": "d1216a84-15cc-4700-b508-f38ea1216be9",
+      "name": "XML"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "rss.channel.item",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        672,
+        0
+      ],
+      "id": "126a7adf-ed24-4d82-a612-37a18afa8599",
+      "name": "Split Out"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "7ff00f1a-f8d0-426e-b8e6-753207a3fa02",
+              "leftValue": "={{ $json.pubDate }}",
+              "rightValue": "={{ $now.minus({ minutes: 30 }) }}",
+              "operator": {
+                "type": "dateTime",
+                "operation": "after"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        896,
+        0
+      ],
+      "id": "3a60a017-1c2e-4cca-a426-4d55b6870332",
+      "name": "Filter"
+    },
+    {
+      "parameters": {
+        "chatId": "@studn8n",
+        "text": "=Нова вакансія на DOU!   📌 {{ $json.title }}   🔗 {{ $json.link }} 📅 Дата: {{ $json.pubDate }} 📝 Опис: {{    $json.description     .replace(/<[^>]*>?/gm, ' ')     .replace(/В[іi]дгукнути(ся|сь)(\\s+на\\s+ваканс[іi]ю)?/gi, '')     .trim()     .length > 3000     ? $json.description         .replace(/<[^>]*>?/gm, ' ')         .replace(/В[іi]дгукнути(ся|сь)(\\s+на\\s+ваканс[іi]ю)?/gi, '')         .trim()         .slice(0, 3000) + '...'     : $json.description         .replace(/<[^>]*>?/gm, ' ')         .replace(/В[іi]дгукнути(ся|сь)(\\s+на\\s+ваканс[іi]ю)?/gi, '')         .trim() }}",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        -192
+      ],
+      "id": "121f8edb-be54-4f6e-bfcb-46f9a64af2cb",
+      "name": "Send a text message",
+      "webhookId": "d685d7ee-7ba2-4b21-bd09-52f56a189570",
+      "credentials": {
+        "telegramApi": {
+          "id": "93SCFHZcsOGkV2cw",
+          "name": "Telegram @studinfn8n_bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const rawTitle = $json.title || '';\n\nlet position = '';\nlet company = '';\nlet salary = null;\nlet location = null;\n\n// 1. DOU розділяє посаду і компанію літерою \" в \" (українською)\n// Наприклад: \"Strong Junior SEO в Traffband, $1000–2000, віддалено\"\nconst vIndex = rawTitle.lastIndexOf(' в ');\n\nif (vIndex !== -1) {\n  position = rawTitle.slice(0, vIndex).trim();\n  const rest = rawTitle.slice(vIndex + 3).trim();\n\n  // Розбиваємо частину після назви посади по комах\n  const parts = rest.split(',').map(p => p.trim()).filter(Boolean);\n\n  // Перша частина після \"в\" — це завжди назва компанії\n  company = parts[0] || '';\n\n  // Решта частин — це або зарплата, або локація/формат\n  const remainingParts = parts.slice(1);\n\n  for (const part of remainingParts) {\n    // Якщо частина містить знак валюти ($ / € / ₴ / грн) або цифри діапазону\n    if (/[\\$€₴]|(\\d+[\\s–-]+\\d+)/i.test(part) && !location && !salary) {\n      salary = part;\n    } else {\n      // Якщо це не зарплата, це локація або формат роботи (віддалено, Київ, за кордоном тощо)\n      if (!location) {\n        location = part;\n      } else {\n        location += `, ${part}`;\n      }\n    }\n  }\n} else {\n  // Фолбек на випадок нестандартного заголовка\n  position = rawTitle;\n}\n\n// Повертаємо чисті поля разом з іншими даними для запису в БД\nreturn {\n  json: {\n    ...$json,\n    position: position,\n    company: company,\n    salary: salary,         // буде null, якщо зарплату не вказали\n    location: location      // \"віддалено\", \"Київ\", \"за кордоном\" або null\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        96
+      ],
+      "id": "26734d40-d03e-4499-a8e3-6a6608c22eea",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "vacancies",
+          "mode": "list",
+          "cachedResultName": "vacancies"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "link": "={{ $json.link }}",
+            "title": "={{ $json.title }}",
+            "position": "={{ $json.position }}",
+            "company": "={{ $json.company }}",
+            "salary": "={{ $json.salary }}",
+            "location": "={{ $json.location }}",
+            "description": "={{ $json.description }}",
+            "pub_date": "={{ $json.pubDate }}"
+          },
+          "matchingColumns": [
+            "link"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "position",
+              "displayName": "position",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "salary",
+              "displayName": "salary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "link",
+              "displayName": "link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "description",
+              "displayName": "description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "pub_date",
+              "displayName": "pub_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1344,
+        96
+      ],
+      "id": "64e8e39e-601d-4940-9c3f-0911d810e276",
+      "name": "Insert or update rows in a table",
+      "credentials": {
+        "postgres": {
+          "id": "hUmzoR9k4JXZTTdO",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Ти — аналітик даних ринку праці. Твоє завдання — проаналізувати текст вакансії та вилучити нормалізовані сутності згідно з правилами.\n\nВхідні дані вакансії:\n- ID в базі: {{ $('Loop Over Items').item.json.id }}\n- Посада: {{ $('Loop Over Items').item.json.position }}\n- Опис: {{ $('Loop Over Items').item.json.description }}\n\nДОЗВОЛЕНІ КАТЕГОРІЇ (обери рівно одну найбільш відповідну, або \"Other\"):\n[\"QA\", \"Frontend\", \"Backend\", \"Fullstack\", \"DevOps\", \"Data Science\", \"Mobile\", \"Project Management\", \"Product Management\", \"Design\", \"Marketing / SEO\", \"HR / Recruiting\", \"Defence Tech\", \"Other\"]\n\nДОЗВОЛЕНИЙ СПИСОК ГРЕЙДІВ (обери один, або null якщо не вказано):\n[\"Trainee\", \"Junior\", \"Middle\", \"Senior\", \"Lead\"]\n\nПРАВИЛА ДЛЯ ПОЛІВ:\n1. У полі vacancy_id ОБОВ'ЯЗКОВО вкажи число, передане вище в \"ID в базі\".\n2. Категорію обери строго зі списку дозволених категорій.\n3. Рівень (experience_level) визнач із посади чи опису (або null).\n4. Навички (skills):\n   - Вилучай УСІ згадані технічні hard skills, мови програмування, фреймворки, СУБД, хмари та інструменти автоматизації.\n   - Приводь назви до канонічного вигляду індустріальних стандартів (наприклад: \"PostgreSQL\", \"JavaScript\", \"TypeScript\", \"Playwright\", \"CI/CD\", \"REST API\", \"Docker\", \"Git\").\n   - Ігноруй загальні фрази та soft skills (комунікабельність, Agile, Scrum, самостійність, знання мов).\n   - \"Defence Tech\": призначай для будь-яких вакансій, пов'язаних із БПЛА, дронами та військовими діями (Drone technician, FPV, оператор, пайка/збірка дронів), РЕБ, РЕР, військовими технологіями, оптикою чи бойовими модулями.",
+        "hasOutputParser": true,
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1824,
+        112
+      ],
+      "id": "0af94f6a-9b53-45ed-8627-2b80f6b3e1e7",
+      "name": "Basic LLM Chain",
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "maxTries": 2,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"vacancy_id\": {\n      \"type\": \"number\",\n      \"description\": \"ID вакансії з бази даних\"\n    },\n    \"category\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"QA\", \"Frontend\", \"Backend\", \"Fullstack\", \"DevOps\", \n        \"Data Science\", \"Mobile\", \"Project Management\", \n        \"Product Management\", \"Design\", \"Marketing / SEO\", \n        \"HR / Recruiting\", \"Defence Tech\", \"Other\"\n      ],\n      \"description\": \"Нормалізована категорія посади\"\n    },\n    \"experience_level\": {\n      \"type\": [\"string\", \"null\"],\n      \"enum\": [\"Trainee\", \"Junior\", \"Middle\", \"Senior\", \"Lead\", null],\n      \"description\": \"Грейд або рівень досвіду\"\n    },\n    \"skills\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      },\n      \"description\": \"Масив канонічних hard skills зі словника\"\n    }\n  },\n  \"required\": [\"vacancy_id\", \"category\", \"skills\"]\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1968,
+        288
+      ],
+      "id": "811b8c63-d1b7-40bc-83cf-5e713e2366f4",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Явно звертаємося до виходу моделі Basic LLM Chain\nconst llmOutput = $('Basic LLM Chain').first().json.output || $('Basic LLM Chain').first().json;\n\nconst vacancyId = llmOutput.vacancy_id || $('Loop Over Items').first().json.id;\nconst skills = Array.isArray(llmOutput.skills) ? llmOutput.skills : [];\n\nconst records = [];\n\nfor (const skill of skills) {\n  if (skill && typeof skill === 'string' && skill.trim()) {\n    records.push({\n      json: {\n        vacancy_id: vacancyId,\n        skill_name: skill.trim()\n      }\n    });\n  }\n}\n\n// Захист: якщо скілів не виявлено взагалі, повертаємо хоча б технічний сигнал, \n// щоб пайплайн не зупинився і перейшов до наступної вакансії\nif (records.length === 0) {\n  return [{\n    json: {\n      vacancy_id: vacancyId,\n      skill_name: null\n    }\n  }];\n}\n\nreturn records;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2336,
+        112
+      ],
+      "id": "2617621c-f9e5-40a9-b8c6-a5f5f126777a",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $$\nBEGIN\n  IF '{{ $json.skill_name }}' IS NOT NULL AND '{{ $json.skill_name }}' != '' THEN\n    -- 1. Додаємо навичку до загального довідника, якщо такої ще немає\n    INSERT INTO skills (name) \n    VALUES ('{{ $json.skill_name }}') \n    ON CONFLICT (name) DO NOTHING;\n\n    -- 2. Створюємо зв'язок між вакансією та цією навичкою\n    INSERT INTO vacancy_skills (vacancy_id, skill_id)\n    VALUES (\n        {{ $json.vacancy_id }},\n        (SELECT id FROM skills WHERE name = '{{ $json.skill_name }}')\n    )\n    ON CONFLICT (vacancy_id, skill_id) DO NOTHING;\n  END IF;\nEND $$;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        2528,
+        112
+      ],
+      "id": "7aae418c-5b95-462c-b92d-783ba7488eba",
+      "name": "Execute a SQL query",
+      "credentials": {
+        "postgres": {
+          "id": "hUmzoR9k4JXZTTdO",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "vacancy_analytics",
+          "mode": "list",
+          "cachedResultName": "vacancy_analytics"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "vacancy_id": "={{ $json.output.vacancy_id }}",
+            "category": "={{ $json.output.category }}",
+            "experience_level": "={{ $json.output.experience_level }}"
+          },
+          "matchingColumns": [
+            "vacancy_id"
+          ],
+          "schema": [
+            {
+              "id": "vacancy_id",
+              "displayName": "vacancy_id",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "experience_level",
+              "displayName": "experience_level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "processed_at",
+              "displayName": "processed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        2144,
+        112
+      ],
+      "id": "45465055-6ed3-48ca-a774-c24a09aab47c",
+      "name": "Insert or update rows in a table1",
+      "credentials": {
+        "postgres": {
+          "id": "hUmzoR9k4JXZTTdO",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1552,
+        96
+      ],
+      "id": "cca8b637-d1f6-4cf3-b9a8-5e6f9c02fd24",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "amount": 10
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2688,
+        272
+      ],
+      "id": "501d94ed-76df-4fc4-a91c-1edd1ce1c871",
+      "name": "Wait",
+      "webhookId": "9d04ea93-191f-4d4e-adc8-dd481499f13d"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        1824,
+        288
+      ],
+      "id": "a553d4f1-0455-457e-b26a-00c00d90c8a1",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "2Jypa100d4IlHJ0q",
+          "name": "Google Gemini my Api"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "XML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "XML": {
+      "main": [
+        [
+          {
+            "node": "Split Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out": {
+      "main": [
+        [
+          {
+            "node": "Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Insert or update rows in a table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert or update rows in a table": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Insert or update rows in a table1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert or update rows in a table1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "staticData": {
+    "node:Schedule Trigger": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
+  "pinData": {},
+  "triggerCount": 1,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
